@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+httpx
+pytest
+python-dotenv
+qrcode[pil]
+sqlalchemy

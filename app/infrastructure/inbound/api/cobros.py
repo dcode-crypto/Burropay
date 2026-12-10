@@ -33,7 +33,10 @@ def crear_router(repo, pey) -> APIRouter:
     @r.get("/cobros/{cobro_id}")
     def ver(cobro_id: str):
         cobro = buscar(cobro_id)
-        confirmar_pago(cobro.transaccion_id, repo, pey)  # pregunta si ya se pagó
+        try:
+            confirmar_pago(cobro.transaccion_id, repo, pey)  # pregunta si ya se pagó
+        except httpx.HTTPError:
+            pass  # si Pey no contesta ahorita, regresamos el estado que ya tenemos
         return buscar(cobro_id)
 
     @r.get("/cobros/{cobro_id}/qr.png")

@@ -5,7 +5,7 @@ from sqlalchemy import ForeignKey, func, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.domain.entities.pedido import Producto
-from app.infrastructure.outbound.persistence.repo_sqlite import Base
+from app.infrastructure.outbound.persistence.repo_sqlite import Base, CobroTabla
 
 
 class ComercioTabla(Base):
@@ -39,7 +39,12 @@ class DetalleTabla(Base):
     precio_centavos: Mapped[int]
 
 
-MENU_EJEMPLO = [("Orden de pastor", 5000), ("Orden de suadero", 5500), ("Refresco", 2000)]
+MENU_EJEMPLO = [
+    ("Orden de pastor", 5000),
+    ("Orden de suadero", 5500),
+    ("Refresco", 2000),
+    ("Agua de horchata", 1800),
+]
 
 
 def a_producto(f):
@@ -75,3 +80,49 @@ class RepoMenu:
                 precio_centavos=int(l.producto.precio * 100),
             ) for l in lineas)
             return pedido.id
+
+    def crear_producto(self, nombre: str, precio_centavos: int) -> Producto:
+        with Session(self.engine) as s, s.begin():
+            f = ProductoTabla(comercio_id=1, nombre=nombre, precio_centavos=precio_centavos)
+            s.add(f)
+            s.flush()
+            return a_producto(f)
+
+    def actualizar_producto(self, producto_id: int, nombre=None, precio_centavos=None, activo=None):
+        with Session(self.engine) as s, s.begin():
+            f = s.get(ProductoTabla, producto_id)
+            if f is None:
+                return None
+            if nombre is not None:
+                f.nombre = nombre
+            if precio_centavos is not None:
+                f.precio_centavos = precio_centavos
+            if activo is not None:
+                f.activo = activo
+            return a_producto(f)
+
+    def listar_pedidos(self, limite: int = 20) -> list[dict]:
+        """Los más recientes primero, con total, estado del pago y resumen de lo vendido."""
+        with Session(self.engine) as s:
+            pedidos = s.execute(
+                select(PedidoTabla, CobroTabla)
+                .join(CobroTabla, CobroTabla.id == PedidoTabla.cobro_id)
+                .order_by(PedidoTabla.id.desc())
+                .limit(limite)
+            ).all()
+            salida = []
+            for pedido, cobro in pedidos:
+                filas = s.execute(
+                    select(ProductoTabla.nombre, DetalleTabla.cantidad)
+                    .join(ProductoTabla, ProductoTabla.id == DetalleTabla.producto_id)
+                    .where(DetalleTabla.pedido_id == pedido.id)
+                ).all()
+                salida.append({
+                    "pedido_id": pedido.id,
+                    "cobro_id": cobro.id,
+                    "total": Decimal(cobro.monto_centavos) / 100,
+                    "estado": cobro.estado,
+                    "creado_en": pedido.creado_en.isoformat(),
+                    "resumen": ", ".join(f"{c}× {n}" for n, c in filas),
+                })
+            return salida

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cobrar con CoDi</title>
+<style>
+  :root { --verde:#1e8e4e; --verde-claro:#e6f4ec; --texto:#1f2933; --gris:#6b7785; --borde:#dde3ea; --fondo:#f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; color:var(--texto); background:var(--fondo); }
+  header { background:#fff; border-bottom:1px solid var(--borde); padding:14px 16px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  #modo { font-size:12px; padding:4px 10px; border-radius:99px; background:#fff3cd; color:#7a5b00; }
+  #modo.real { background:#fde2e1; color:#a12622; }
+  main { max-width:960px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns:1fr; }
+  @media (min-width:760px) { main { grid-template-columns: 1.2fr 1fr; } }
+  section { background:#fff; border:1px solid var(--borde); border-radius:12px; padding:16px; }
+  h2 { font-size:15px; margin:0 0 12px; color:var(--gris); text-transform:uppercase; letter-spacing:.04em; }
+  .producto { display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-bottom:1px solid var(--borde); }
+  .producto:last-child { border-bottom:0; }
+  .producto small { color:var(--gris); display:block; }
+  .cantidad { display:flex; align-items:center; gap:12px; }
+  .cantidad button { width:40px; height:40px; border-radius:50%; border:1px solid var(--borde); background:#fff; font-size:22px; cursor:pointer; }
+  .cantidad button.mas { background:var(--verde); border-color:var(--verde); color:#fff; }
+  .cantidad span { min-width:20px; text-align:center; font-size:18px; font-weight:600; }
+  #cobrar { width:100%; margin-top:14px; padding:16px; font-size:18px; font-weight:600; border:0; border-radius:10px; background:var(--verde); color:#fff; cursor:pointer; }
+  #cobrar:disabled { background:#b9c2cc; cursor:not-allowed; }
+  .oculto { display:none !important; }
+  #qrbox { text-align:center; }
+  #qrbox img { width:100%; max-width:280px; image-rendering:pixelated; border:1px solid var(--borde); border-radius:8px; }
+  #total-qr { font-size:32px; font-weight:700; margin:8px 0; }
+  .estado { display:inline-block; padding:6px 14px; border-radius:99px; font-weight:600; background:#fff3cd; color:#7a5b00; }
+  .estado.pagado { background:var(--verde-claro); color:var(--verde); font-size:20px; padding:10px 20px; }
+  .secundario { margin-top:12px; padding:10px 16px; border:1px solid var(--borde); background:#fff; border-radius:8px; cursor:pointer; font-size:15px; }
+  #simular { border-color:#e0b100; background:#fffbe6; }
+  .venta { display:flex; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid var(--borde); font-size:14px; }
+  .venta:last-child { border-bottom:0; }
+  .venta small { color:var(--gris); display:block; }
+  .chip { font-size:12px; padding:2px 8px; border-radius:99px; background:#fff3cd; color:#7a5b00; white-space:nowrap; }
+  .chip.pagado { background:var(--verde-claro); color:var(--verde); }
+  #vendido { font-size:14px; color:var(--gris); margin-bottom:8px; }
+  #error { color:#a12622; margin-top:10px; font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🌮 Cobrar con CoDi</h1>
+  <span id="modo">…</span>
+</header>
+
+<main>
+  <section id="pantalla-pedido">
+    <h2>Pedido</h2>
+    <div id="menu">Cargando menú…</div>
+    <button id="cobrar" disabled>Cobrar $0.00</button>
+    <div id="error"></div>
+  </section>
+
+  <section id="pantalla-qr" class="oculto">
+    <h2>Escanea para pagar</h2>
+    <div id="qrbox">
+      <div id="total-qr"></div>
+      <img id="qr" alt="QR de CoDi">
+      <div style="margin-top:12px"><span id="estado" class="estado">Esperando pago…</span></div>
+      <button id="simular" class="secundario oculto">Simular pago (solo demo)</button>
+      <div><button id="nuevo" class="secundario">Nuevo pedido</button></div>
+    </div>
+  </section>
+
+  <section style="grid-column:1/-1">
+    <h2>Ventas recientes</h2>
+    <div id="vendido"></div>
+    <div id="ventas">Sin ventas todavía.</div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const dinero = (n) => "$" + Number(n).toFixed(2);
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let productos = [], cantidades = {}, cobroActual = null, sondeo = null;
+
+async function api(ruta, opciones) {
+  const r = await fetch(ruta, opciones);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || ("Error " + r.status));
+  return r.json();
+}
+
+function total() {
+  return productos.reduce((t, p) => t + p.precio * (cantidades[p.id] || 0), 0);
+}
+
+function pintarMenu() {
+  $("menu").innerHTML = "";
+  for (const p of productos) {
+    const fila = document.createElement("div");
+    fila.className = "producto";
+    fila.innerHTML = `<div>${esc(p.nombre)}<small>${dinero(p.precio)}</small></div>
+      <div class="cantidad"><button class="menos">−</button><span>${cantidades[p.id] || 0}</span><button class="mas">+</button></div>`;
+    fila.querySelector(".mas").onclick = () => cambiar(p.id, 1);
+    fila.querySelector(".menos").onclick = () => cambiar(p.id, -1);
+    $("menu").appendChild(fila);
+  }
+  $("cobrar").textContent = "Cobrar " + dinero(total());
+  $("cobrar").disabled = total() <= 0;
+}
+
+function cambiar(id, delta) {
+  cantidades[id] = Math.max(0, Math.min(100, (cantidades[id] || 0) + delta));
+  pintarMenu();
+}
+
+async function cobrar() {
+  $("error").textContent = "";
+  $("cobrar").disabled = true;
+  const items = Object.entries(cantidades).filter(([, c]) => c > 0)
+    .map(([id, c]) => ({ producto_id: Number(id), cantidad: c }));
+  try {
+    const p = await api("/pedidos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) });
+    cobroActual = p.cobro_id;
+    $("total-qr").textContent = dinero(p.total);
+    $("qr").src = p.qr_url + "?t=" + Date.now();
+    ponerEstado("pendiente");
+    $("pantalla-pedido").classList.add("oculto");
+    $("pantalla-qr").classList.remove("oculto");
+    clearInterval(sondeo);
+    sondeo = setInterval(revisar, 3000);
+    cargarVentas();
+  } catch (e) {
+    $("error").textContent = e.message;
+    $("cobrar").disabled = false;
+  }
+}
+
+function ponerEstado(estado) {
+  const el = $("estado");
+  const pagado = estado === "pagado";
+  el.textContent = pagado ? "✅ ¡Pagado!" : "Esperando pago…";
+  el.className = "estado" + (pagado ? " pagado" : "");
+  if (pagado) { clearInterval(sondeo); $("simular").classList.add("oculto"); }
+}
+
+async function revisar() {
+  try {
+    const c = await api("/cobros/" + cobroActual);
+    ponerEstado(c.estado);
+    if (c.estado === "pagado") cargarVentas();
+  } catch (e) { /* reintenta en el siguiente ciclo */ }
+}
+
+async function simular() {
+  await api("/dev/pagar/" + cobroActual, { method: "POST" });
+  revisar();
+}
+
+function nuevoPedido() {
+  clearInterval(sondeo);
+  cantidades = {};
+  cobroActual = null;
+  $("pantalla-qr").classList.add("oculto");
+  $("pantalla-pedido").classList.remove("oculto");
+  pintarMenu();
+}
+
+async function cargarVentas() {
+  const ventas = await api("/pedidos?limite=15");
+  const cobradas = ventas.filter((v) => v.estado === "pagado");
+  const suma = cobradas.reduce((t, v) => t + Number(v.total), 0);
+  $("vendido").textContent = `Cobrado en los últimos ${ventas.length} pedidos: ${dinero(suma)}`;
+  $("ventas").innerHTML = ventas.length ? "" : "Sin ventas todavía.";
+  for (const v of ventas) {
+    const hora = new Date(v.creado_en + "Z").toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+    const d = document.createElement("div");
+    d.className = "venta";
+    d.innerHTML = `<div>#${v.pedido_id} · ${hora}<small>${esc(v.resumen)}</small></div>
+      <div style="text-align:right">${dinero(v.total)}<br><span class="chip ${v.estado}">${v.estado}</span></div>`;
+    $("ventas").appendChild(d);
+  }
+}
+
+async function iniciar() {
+  const cfg = await api("/config");
+  $("modo").textContent = cfg.modo === "real" ? "MODO REAL · cobra dinero" : "Modo demo";
+  $("modo").className = cfg.modo === "real" ? "real" : "";
+  if (cfg.modo !== "real") $("simular").classList.remove("oculto");
+  productos = await api("/productos");
+  pintarMenu();
+  cargarVentas();
+}
+
+$("cobrar").onclick = cobrar;
+$("simular").onclick = simular;
+$("nuevo").onclick = nuevoPedido;
+iniciar().catch((e) => { $("menu").textContent = "No se pudo cargar: " + e.message; });
+</script>
+</body>
+</html>

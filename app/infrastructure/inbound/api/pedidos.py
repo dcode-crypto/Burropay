@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -12,6 +14,17 @@ class Item(BaseModel):
 
 class NuevoPedido(BaseModel):
     items: list[Item] = Field(min_length=1)
+
+
+class NuevoProducto(BaseModel):
+    nombre: str = Field(min_length=1, max_length=40)
+    precio: Decimal = Field(gt=0, le=10000, decimal_places=2)
+
+
+class CambiosProducto(BaseModel):
+    nombre: str | None = Field(default=None, min_length=1, max_length=40)
+    precio: Decimal | None = Field(default=None, gt=0, le=10000, decimal_places=2)
+    activo: bool | None = None
 
 
 def crear_router_pedidos(menu, repo_cobros, pey) -> APIRouter:
@@ -34,5 +47,21 @@ def crear_router_pedidos(menu, repo_cobros, pey) -> APIRouter:
             raise HTTPException(502, f"Pey respondió {e.response.status_code}: {e.response.text}")
         return {"pedido_id": pedido_id, "total": cobro.monto, "cobro_id": cobro.id,
                 "qr_url": f"/cobros/{cobro.id}/qr.png"}
+
+    @r.get("/pedidos")
+    def listar(limite: int = 20):
+        return menu.listar_pedidos(min(max(limite, 1), 100))
+
+    @r.post("/productos", status_code=201)
+    def crear_producto(datos: NuevoProducto):
+        return menu.crear_producto(datos.nombre, int(datos.precio * 100))
+
+    @r.patch("/productos/{producto_id}")
+    def cambiar_producto(producto_id: int, datos: CambiosProducto):
+        precio = int(datos.precio * 100) if datos.precio is not None else None
+        producto = menu.actualizar_producto(producto_id, datos.nombre, precio, datos.activo)
+        if producto is None:
+            raise HTTPException(404, "No existe")
+        return producto
 
     return r

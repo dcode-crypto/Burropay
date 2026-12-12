@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import Header from './components/Header'
 import Menu from './pages/Menu'
+import Pedido from './pages/Pedido'
+import Pago from './pages/Pago'
+import Comprobante from './pages/Comprobante'
 
 export default function App() {
   // carrito = { idProducto: cantidad }
@@ -18,15 +21,16 @@ export default function App() {
       return copia
     })
 
+  const vaciar = () => setCarrito({})
+
   return (
     <>
       <Header />
       <Routes>
         <Route path="/" element={<Menu carrito={carrito} agregar={agregar} quitar={quitar} />} />
-        <Route
-          path="/pedido"
-          element={<main className="pagina"><p className="estado">Aquí irá “Mi pedido” (siguiente paso).</p></main>}
-        />
+        <Route path="/pedido" element={<Pedido carrito={carrito} agregar={agregar} quitar={quitar} vaciar={vaciar} />} />
+        <Route path="/pago/:cobroId" element={<Pago />} />
+        <Route path="/comprobante/:cobroId" element={<Comprobante />} />
       </Routes>
     </>
   )

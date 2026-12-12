@@ -14,6 +14,10 @@ async function request(path, options = {}) {
 
 export const api = {
   getProductos: () => request('/productos'),
+  crearProducto: (datos) =>
+    request('/productos', { method: 'POST', body: JSON.stringify(datos) }),
+  actualizarProducto: (id, cambios) =>
+    request(`/productos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
   getPedidos: () => request('/pedidos'),
   crearPedido: (items) =>
     request('/pedidos', { method: 'POST', body: JSON.stringify({ items }) }),

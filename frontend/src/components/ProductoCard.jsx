@@ -14,7 +14,7 @@ export default function ProductoCard({ producto, cantidad, onAgregar, onQuitar }
         <div className="contador">
           <button onClick={onQuitar} aria-label="Quitar uno">−</button>
           <span>{cantidad}</span>
-          <button onClick={onAgregar} aria-label="Agregar uno">+</button>
+          <button onClick={onAgregar} disabled={cantidad >= 100} aria-label="Agregar uno">+</button>
         </div>
       )}
     </li>

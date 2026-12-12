@@ -80,3 +80,31 @@ button { font: inherit; cursor: pointer; border: none; }
 .comprobante dt { color: var(--texto-suave); }
 .comprobante dd { font-weight: 600; word-break: break-all; text-align: right; }
 .comprobante .pagado { color: var(--verde); }
+/* Panel del vendedor */
+.header { display: flex; justify-content: space-between; align-items: center; }
+.nav-link { color: var(--guinda); text-decoration: none; font-weight: 600; padding: 8px 14px; border: 2px solid var(--guinda); border-radius: 999px; font-size: 0.9rem; }
+.tarjeta { background: var(--blanco); border: 1px solid var(--borde); border-radius: var(--radio); padding: 20px; margin-bottom: 24px; }
+.form-nuevo { display: flex; flex-direction: column; gap: 14px; }
+.form-nuevo h2, .subtitulo { font-size: 1.15rem; }
+.subtitulo { margin-bottom: 12px; }
+.form-nuevo label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 0.9rem; color: var(--texto-suave); }
+input { font: inherit; padding: 12px 14px; border: 1px solid var(--borde); border-radius: 12px; background: var(--crema); color: var(--texto); }
+input:focus { outline: 2px solid var(--verde); border-color: transparent; }
+.centrado { justify-content: center; }
+.aviso-ok { color: var(--verde); font-weight: 600; text-align: center; }
+.form-producto { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.form-acciones { display: flex; justify-content: flex-end; gap: 8px; }
+.btn-texto { background: transparent; color: var(--texto-suave); padding: 10px 14px; font-weight: 600; }
+.chico { margin-top: 0; padding: 8px 16px; background: transparent; }
+.contador button:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Pedidos del vendedor */
+.lista-pedidos { list-style: none; display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+.pedido { background: var(--blanco); border: 1px solid var(--borde); border-radius: var(--radio); padding: 14px 16px; }
+.pedido-top, .pedido-bottom { display: flex; justify-content: space-between; align-items: center; }
+.pedido-resumen { color: var(--texto-suave); margin: 6px 0 10px; }
+.pedido-bottom span { color: var(--texto-suave); font-size: 0.9rem; }
+.pedido-bottom strong { color: var(--guinda); }
+.chip { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; text-transform: capitalize; }
+.chip-ok { background: var(--verde-claro); color: var(--verde); }
+.chip-pendiente { background: #fff3d6; color: #9a6a00; }
+.separador { border: none; border-top: 1px dashed var(--borde); margin: 28px 0; }

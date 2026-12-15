@@ -6,6 +6,8 @@ import { comando, interpretar } from '../voz'
 import { callar, decir, useVoz } from '../useVoz'
 import { LIMITE, useCobros } from '../hooks/useCobros'
 import Asistente from '../components/Asistente'
+import Carrito from '../components/Carrito'
+import ProductoCard from '../components/ProductoCard'
 import CobroQr from '../components/CobroQr'
 import MenuAdmin from '../components/MenuAdmin'
 import Pedidos from '../components/Pedidos'
@@ -57,6 +59,8 @@ export default function Vendedor() {
   const [qr, setQr] = useState(null)
   const [cobrando, setCobrando] = useState(false)
   const [dictados, setDictados] = useState(leerDictados)
+  const [carrito, setCarrito] = useState({}) // { idProducto: cantidad } de la venta tocando
+  const [notasCarrito, setNotasCarrito] = useState({}) // { idProducto: 'sin cebolla' }
   const ocupado = useRef(false) // evita cobrar dos veces lo mismo
   const { toasts, notificar } = useToasts()
   const voz = useVoz(procesar)
@@ -74,24 +78,26 @@ export default function Vendedor() {
   }, [version, notificar])
 
   async function cobrar(items, texto) {
-    if (ocupado.current) return
+    if (ocupado.current) return false
     ocupado.current = true
     setCobrando(true)
     try {
-      const r = await api.crearPedido(items.map((i) => ({ producto_id: i.producto.id, cantidad: i.cantidad })))
-      const resumen = items.map((i) => `${i.cantidad}× ${i.producto.nombre}`).join(', ')
+      const r = await api.crearPedido(items.map((i) => ({ producto_id: i.producto.id, cantidad: i.cantidad, notas: i.notas || undefined })))
+      const resumen = items.map((i) => `${i.cantidad}× ${i.producto.nombre}${i.notas ? ` (${i.notas})` : ''}`).join(', ')
       vigilar(r.cobro_id)
       guardarDictado(r.cobro_id, texto)
       setDictados(leerDictados())
       setQr({ ...r, resumen, creado: Date.now() })
       setBorrador(null)
       voz.setFrase('')
-      decir(`${items.map((i) => `${i.cantidad} ${i.producto.nombre}`).join(', ')}. Son ${pesosHablados(r.total)}.`)
+      decir(`${items.map((i) => `${i.cantidad} ${i.producto.nombre}${i.notas ? ` ${i.notas}` : ''}`).join(', ')}. Son ${pesosHablados(r.total)}.`)
       recargar()
+      return true
     } catch {
       setBorrador({ items, noEntendido: [], texto })
       notificar('No pudimos generar el cobro, intenta de nuevo', 'error')
       decir('No pude generar el cobro')
+      return false
     } finally {
       ocupado.current = false
       setCobrando(false)
@@ -148,6 +154,26 @@ export default function Vendedor() {
 
   const cerrarQr = useCallback(() => setQr(null), [])
 
+  const agregar = (id) => setCarrito((c) => ({ ...c, [id]: Math.min((c[id] || 0) + 1, 100) }))
+  const quitar = (id) =>
+    setCarrito((c) => {
+      const copia = { ...c }
+      if ((copia[id] || 0) <= 1) {
+        delete copia[id]
+        setNotasCarrito((n) => ({ ...n, [id]: '' }))
+      } else copia[id] -= 1
+      return copia
+    })
+  const itemsCarrito = productos.filter((p) => carrito[p.id]).map((producto) => ({ producto, cantidad: carrito[producto.id], notas: notasCarrito[producto.id]?.trim() }))
+
+  async function cobrarCarrito() {
+    // Si el cobro falla, el pedido se queda en el carrito para intentar otra vez
+    if (await cobrar(itemsCarrito, '')) {
+      setCarrito({})
+      setNotasCarrito({})
+    }
+  }
+
   const lista = pedidos ?? []
   const hoy = ventasDeHoy(lista)
   const esperando = lista.filter((p) => estadoDe(p, ahora) === 'esperando')
@@ -156,9 +182,9 @@ export default function Vendedor() {
   const totalBorrador = borrador?.items.reduce((s, i) => s + i.cantidad * i.producto.precio, 0)
 
   return (
-    <main className="pagina panel">
+    <main className={`pagina panel ${itemsCarrito.length ? 'con-carrito' : ''}`}>
       <div className="panel-titulo">
-        <h1>Panel del vendedor</h1>
+        <h1>Mi puesto</h1>
         <div className="pestanas">
           {[['cobrar', 'Cobrar'], ['menu', 'Mi menú']].map(([valor, texto]) => (
             <button key={valor} type="button" className={pestana === valor ? 'activo' : ''} aria-pressed={pestana === valor} onClick={() => setPestana(valor)}>
@@ -194,8 +220,8 @@ export default function Vendedor() {
               <Asistente
                 voz={voz}
                 titulo="Cobra hablando"
-                ayuda="Di el pedido y termina con “cóbrale”."
-                ejemplos={productos.length ? ['¿Cuánto llevo hoy?'] : []}
+                ayuda="Di el pedido, con notas si quieres (“sin cebolla”), y termina con “cóbrale”."
+                ejemplos={productos.length ? ['Tres de pastor sin cebolla', '¿Cuánto llevo hoy?'] : []}
                 ocupado={cobrando || productos.length === 0}
                 onTexto={procesar}
               >
@@ -204,7 +230,7 @@ export default function Vendedor() {
                     <ul>
                       {borrador.items.map((i) => (
                         <li key={i.producto.id}>
-                          <span>{i.cantidad} × {i.producto.nombre}</span>
+                          <span>{i.cantidad} × {i.producto.nombre}{i.notas && <em className="nota-pedido">{i.notas}</em>}</span>
                           <strong>{formatoPesos(i.cantidad * i.producto.precio)}</strong>
                         </li>
                       ))}
@@ -218,11 +244,26 @@ export default function Vendedor() {
                 )}
               </Asistente>
             </div>
-            <Pedidos pedidos={pedidos} ahora={ahora} dictados={dictados} onVerQr={setQr} onCancelar={cancelar} />
+            <div className="columna-derecha">
+              <section>
+                <h2 className="seccion">Cobrar tocando</h2>
+                {productos.length === 0 ? (
+                  <p className="vacio">Aún no tienes productos. Agrégalos en <strong>Mi menú</strong>.</p>
+                ) : (
+                  <ul className="rejilla">
+                    {productos.map((p) => (
+                      <ProductoCard key={p.id} producto={p} cantidad={carrito[p.id] || 0} onAgregar={() => agregar(p.id)} onQuitar={() => quitar(p.id)} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <Pedidos pedidos={pedidos} ahora={ahora} dictados={dictados} onVerQr={setQr} onCancelar={cancelar} />
+            </div>
           </div>
         </>
       )}
 
+      <Carrito items={itemsCarrito} agregar={agregar} quitar={quitar} onNota={(id, texto) => setNotasCarrito((n) => ({ ...n, [id]: texto }))} onPagar={cobrarCarrito} enviando={cobrando} />
       {qr && <CobroQr pedido={qr} pagado={pagadoQr} onCerrar={cerrarQr} />}
       <Toasts toasts={toasts} />
     </main>

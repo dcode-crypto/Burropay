@@ -5,7 +5,7 @@ import FotoProducto from './FotoProducto'
 export default function ProductoCard({ producto, cantidad, onAgregar, onQuitar }) {
   return (
     <li className={`producto ${cantidad > 0 ? 'elegido' : ''}`}>
-      <FotoProducto nombre={producto.nombre} />
+      <FotoProducto nombre={producto.nombre} foto={producto.foto} />
       {cantidad > 0 && <span className="producto-marca" key={cantidad}>{cantidad}</span>}
       <div className="producto-cuerpo">
         <h3>{producto.nombre}</h3>

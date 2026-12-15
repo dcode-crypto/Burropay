@@ -27,17 +27,16 @@ function singular(p) {
   return p
 }
 
+// Cada palabra se guarda normalizada (n, para comparar) y original (o, para mostrar)
 function limpiar(texto) {
   return texto
     .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '') // quita acentos
     .replace(/\bun par\b/g, 'dos')
     .replace(/[,.;]/g, ' y ')
-    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/[^a-záéíóúüñ0-9 ]/g, ' ')
     .split(/\s+/)
     .filter(Boolean)
-    .map(singular)
+    .map((o) => ({ o, n: singular(o.normalize('NFD').replace(/[̀-ͯ]/g, '')) }))
 }
 
 const esNumero = (p) => p in NUMEROS || /^\d+$/.test(p)
@@ -45,33 +44,51 @@ const esNumero = (p) => p in NUMEROS || /^\d+$/.test(p)
 // Parte la frase en trozos: uno por cada "y", "más" o cantidad nueva
 function trocear(palabras) {
   const trozos = [[]]
-  for (const p of palabras) {
+  for (const t of palabras) {
     const actual = trozos[trozos.length - 1]
-    if (p === 'y' || p === 'mas' || p === 'tambien') trozos.push([])
-    else if (esNumero(p) && actual.some((x) => !RELLENO.has(x))) trozos.push([p])
-    else actual.push(p)
+    if (t.n === 'y' || t.n === 'mas' || t.n === 'tambien') trozos.push([])
+    else if (esNumero(t.n) && actual.some((x) => !RELLENO.has(x.n))) trozos.push([t])
+    else actual.push(t)
   }
   return trozos.filter((t) => t.length)
 }
 
+const NOTA_MAXIMA = 80 // el backend rechaza notas más largas
+
 export function interpretar(frase, productos) {
-  const menu = productos.map((p) => ({ producto: p, palabras: limpiar(p.nombre) }))
+  const menu = productos.map((p) => ({ producto: p, palabras: limpiar(p.nombre).map((t) => t.n) }))
   const cantidades = new Map()
+  const notas = new Map()
   const noEntendido = []
+  let ultimo = null // último producto reconocido: a él se pegan notas sueltas ("y sin cilantro")
+
+  const juntar = (id, nota) => {
+    const previa = notas.get(id)
+    if (!nota || previa?.includes(nota)) return
+    notas.set(id, (previa ? `${previa}; ${nota}` : nota).slice(0, NOTA_MAXIMA))
+  }
 
   for (let trozo of trocear(limpiar(frase))) {
-    const texto = trozo.join(' ')
+    const frasecita = (t) => t.map((x) => x.o).join(' ')
+    let ns = trozo.map((t) => t.n)
 
     // Negaciones: no adivinamos, lo avisamos
-    if (trozo.some((p) => p === 'no' || p === 'quita' || p === 'quitar')) {
-      noEntendido.push(texto)
+    if (ns.some((p) => p === 'no' || p === 'quita' || p === 'quitar')) {
+      noEntendido.push(frasecita(trozo))
       continue
     }
-    // "sin cebolla": el backend no guarda notas, se avisa aparte
-    const sin = trozo.indexOf('sin')
+    // "sin cebolla": se guarda como nota del producto
+    let nota = null
+    const sin = ns.indexOf('sin')
     if (sin >= 0) {
-      noEntendido.push(trozo.slice(sin).join(' '))
+      nota = frasecita(trozo.slice(sin))
       trozo = trozo.slice(0, sin)
+      ns = ns.slice(0, sin)
+    }
+    if (!trozo.length && nota) {
+      if (ultimo != null) juntar(ultimo, nota)
+      else noEntendido.push(nota)
+      continue
     }
 
     const candidatos = menu
@@ -80,9 +97,9 @@ export function interpretar(frase, productos) {
         const claves = distintivas.length ? distintivas : palabras
         return {
           producto,
-          clave: claves.filter((p) => trozo.includes(p)).length,
-          total: palabras.filter((p) => trozo.includes(p)).length,
-          sobran: palabras.filter((p) => !trozo.includes(p)).length,
+          clave: claves.filter((p) => ns.includes(p)).length,
+          total: palabras.filter((p) => ns.includes(p)).length,
+          sobran: palabras.filter((p) => !ns.includes(p)).length,
         }
       })
       .filter((c) => c.clave > 0)
@@ -96,30 +113,34 @@ export function interpretar(frase, productos) {
       mejor.sobran === segundo.sobran
 
     if (!mejor || empate) {
-      if (trozo.some((p) => !RELLENO.has(p) && !esNumero(p))) noEntendido.push(texto)
+      if (ns.some((p) => !RELLENO.has(p) && !esNumero(p))) noEntendido.push([frasecita(trozo), nota].filter(Boolean).join(' '))
+      else if (nota) noEntendido.push(nota)
       continue
     }
 
-    const numero = trozo.find(esNumero)
+    const numero = ns.find(esNumero)
     const cantidad = numero ? (NUMEROS[numero] ?? Number(numero)) : 1
     const id = mejor.producto.id
     cantidades.set(id, Math.min((cantidades.get(id) || 0) + cantidad, 100))
+    juntar(id, nota)
+    ultimo = id
   }
 
   const items = productos
     .filter((p) => cantidades.get(p.id) > 0)
-    .map((producto) => ({ producto, cantidad: cantidades.get(producto.id) }))
+    .map((producto) => ({ producto, cantidad: cantidades.get(producto.id), notas: notas.get(producto.id) }))
 
   return { items, noEntendido }
 }
 
 // Órdenes del comerciante: "... cóbrale" y "¿cuánto llevo hoy?"
 export function comando(frase) {
-  const texto = frase.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  const bajo = frase.toLowerCase()
+  const texto = bajo.normalize('NFD').replace(/[̀-ͯ]/g, '')
   if (/\bcuanto (llevo|vendi|he vendido|va|se ha vendido)\b|\bcorte\b/.test(texto)) {
     return { tipo: 'corte' }
   }
-  const cobro = /\b(y )?(cobrale|cobrar|cobra|cobralo)\b/g
-  const cobrar = cobro.test(texto) && !/\bno (le )?cobr/.test(texto)
-  return { tipo: 'pedido', cobrar, resto: texto.replace(cobro, ' ').trim() }
+  const cobrar = /\b(cobrale|cobrar|cobra|cobralo)\b/.test(texto) && !/\bno (le )?cobr/.test(texto)
+  // El resto conserva los acentos, para mostrar las notas como se dijeron
+  return { tipo: 'pedido', cobrar, resto: bajo.replace(/\b(?:y\s+)?c[oó]bra(?:le|lo|r)?\b/g, ' ').trim() }
 }

@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import ForeignKey, func, select
+from sqlalchemy import ForeignKey, func, inspect, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.domain.entities.pedido import Producto
@@ -21,6 +21,7 @@ class ProductoTabla(Base):
     nombre: Mapped[str]
     precio_centavos: Mapped[int]
     activo: Mapped[bool] = mapped_column(default=True)
+    foto: Mapped[str | None]
 
 
 class PedidoTabla(Base):
@@ -37,6 +38,7 @@ class DetalleTabla(Base):
     producto_id: Mapped[int] = mapped_column(ForeignKey("productos.id"), primary_key=True)
     cantidad: Mapped[int]
     precio_centavos: Mapped[int]
+    notas: Mapped[str | None]
 
 
 MENU_EJEMPLO = [
@@ -48,13 +50,18 @@ MENU_EJEMPLO = [
 
 
 def a_producto(f):
-    return Producto(f.id, f.nombre, Decimal(f.precio_centavos) / 100)
+    return Producto(f.id, f.nombre, Decimal(f.precio_centavos) / 100, f.foto)
 
 
 class RepoMenu:
     def __init__(self, engine):
         self.engine = engine
         Base.metadata.create_all(engine)
+        # Bases creadas antes de las notas: se agrega la columna sin perder datos
+        for tabla, columna in (("pedido_detalle", "notas"), ("productos", "foto")):
+            if columna not in {c["name"] for c in inspect(engine).get_columns(tabla)}:
+                with engine.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {columna} VARCHAR"))
         with Session(engine) as s, s.begin():
             if s.get(ComercioTabla, 1) is None:  # datos de ejemplo la primera vez
                 s.add(ComercioTabla(id=1, nombre="Taquitos"))
@@ -77,7 +84,7 @@ class RepoMenu:
             s.flush()
             s.add_all(DetalleTabla(
                 pedido_id=pedido.id, producto_id=l.producto.id, cantidad=l.cantidad,
-                precio_centavos=int(l.producto.precio * 100),
+                precio_centavos=int(l.producto.precio * 100), notas=l.notas,
             ) for l in lineas)
             return pedido.id
 
@@ -101,6 +108,15 @@ class RepoMenu:
                 f.activo = activo
             return a_producto(f)
 
+    def poner_foto(self, producto_id: int, archivo: str | None):
+        """Cambia (o quita) la foto. Devuelve (producto, nombre de la foto anterior)."""
+        with Session(self.engine) as s, s.begin():
+            f = s.get(ProductoTabla, producto_id)
+            if f is None:
+                return None, None
+            anterior, f.foto = f.foto, archivo
+            return a_producto(f), anterior
+
     def cobro_de(self, pedido_id: int) -> str | None:
         with Session(self.engine) as s:
             pedido = s.get(PedidoTabla, pedido_id)
@@ -118,7 +134,7 @@ class RepoMenu:
             salida = []
             for pedido, cobro in pedidos:
                 filas = s.execute(
-                    select(ProductoTabla.nombre, DetalleTabla.cantidad)
+                    select(ProductoTabla.nombre, DetalleTabla.cantidad, DetalleTabla.notas)
                     .join(ProductoTabla, ProductoTabla.id == DetalleTabla.producto_id)
                     .where(DetalleTabla.pedido_id == pedido.id)
                 ).all()
@@ -128,6 +144,7 @@ class RepoMenu:
                     "total": Decimal(cobro.monto_centavos) / 100,
                     "estado": cobro.estado,
                     "creado_en": pedido.creado_en.isoformat(),
-                    "resumen": ", ".join(f"{c}× {n}" for n, c in filas),
+                    "resumen": ", ".join(f"{c}× {n}" + (f" ({o})" if o else "") for n, c, o in filas),
+                    "items": [{"cantidad": c, "nombre": n, "notas": o} for n, c, o in filas],
                 })
             return salida

@@ -45,7 +45,7 @@ export default function Comprobante() {
               Volver a verificar
             </button>
           )}
-          <Link to="/" className="btn btn-suave">Volver al menú</Link>
+          <Link to="/" className="btn btn-suave">Volver al panel</Link>
         </div>
       </main>
     )
@@ -65,7 +65,7 @@ export default function Comprobante() {
           <div><dt>Estado</dt><dd className="pagado">PAGADO</dd></div>
         </dl>
 
-        <Link to="/" className="btn btn-contorno">Volver al menú</Link>
+        <Link to="/" className="btn btn-contorno">Volver al panel</Link>
       </div>
     </main>
   )

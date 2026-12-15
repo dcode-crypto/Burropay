@@ -1,15 +1,19 @@
 from decimal import Decimal
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.application.use_cases.pedidos import cancelar_pedido, crear_pedido
 
 
+MAX_FOTO = 8 * 1024 * 1024  # 8 MB; el frontend la reduce antes de subirla
+
+
 class Item(BaseModel):
     producto_id: int
     cantidad: int = Field(gt=0, le=100)
+    notas: str | None = Field(default=None, max_length=80)
 
 
 class NuevoPedido(BaseModel):
@@ -27,7 +31,7 @@ class CambiosProducto(BaseModel):
     activo: bool | None = None
 
 
-def crear_router_pedidos(menu, repo_cobros, pey, sesion) -> APIRouter:
+def crear_router_pedidos(menu, repo_cobros, pey, sesion, fotos) -> APIRouter:
     r = APIRouter()
     solo_vendedor = [sesion]
 
@@ -38,10 +42,14 @@ def crear_router_pedidos(menu, repo_cobros, pey, sesion) -> APIRouter:
     @r.post("/pedidos", status_code=201)
     def nuevo(datos: NuevoPedido):
         items: dict[int, int] = {}
+        notas: dict[int, str] = {}
         for i in datos.items:  # junta productos repetidos
             items[i.producto_id] = items.get(i.producto_id, 0) + i.cantidad
+            nota = (i.notas or "").strip()
+            if nota and nota not in notas.get(i.producto_id, ""):
+                notas[i.producto_id] = f"{notas[i.producto_id]}; {nota}"[:80] if i.producto_id in notas else nota
         try:
-            pedido_id, cobro = crear_pedido(items, menu, repo_cobros, pey)
+            pedido_id, cobro = crear_pedido(items, menu, repo_cobros, pey, notas)
         except ValueError as e:
             raise HTTPException(422, str(e))
         except httpx.HTTPStatusError as e:
@@ -75,6 +83,30 @@ def crear_router_pedidos(menu, repo_cobros, pey, sesion) -> APIRouter:
         producto = menu.actualizar_producto(producto_id, datos.nombre, precio, datos.activo)
         if producto is None:
             raise HTTPException(404, "No existe")
+        return producto
+
+    @r.post("/productos/{producto_id}/foto", dependencies=solo_vendedor)
+    def subir_foto(producto_id: int, archivo: UploadFile):
+        datos = archivo.file.read(MAX_FOTO + 1)
+        if len(datos) > MAX_FOTO:
+            raise HTTPException(413, "La foto pesa más de 8 MB")
+        try:
+            nombre = fotos.guardar(datos)
+        except ValueError:
+            raise HTTPException(422, "La foto no es válida. Usa una imagen JPG, PNG o WebP.")
+        producto, anterior = menu.poner_foto(producto_id, nombre)
+        if producto is None:
+            fotos.borrar(nombre)
+            raise HTTPException(404, "No existe")
+        fotos.borrar(anterior)
+        return producto
+
+    @r.delete("/productos/{producto_id}/foto", dependencies=solo_vendedor)
+    def quitar_foto(producto_id: int):
+        producto, anterior = menu.poner_foto(producto_id, None)
+        if producto is None:
+            raise HTTPException(404, "No existe")
+        fotos.borrar(anterior)
         return producto
 
     return r

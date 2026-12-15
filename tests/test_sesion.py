@@ -53,3 +53,19 @@ def test_bloquea_tras_varios_intentos():
     for _ in range(5):
         c.post("/login", json={"usuario": "intruso", "contrasenia": "x"})
     assert c.post("/login", json={"usuario": "intruso", "contrasenia": "x"}).status_code == 429
+
+
+def test_admin_inicial_crea_el_usuario_una_sola_vez():
+    from sqlalchemy import create_engine
+    from app.arranque import crear_admin_inicial
+
+    engine = create_engine("sqlite://")
+    BaseEmpleados.metadata.create_all(engine)
+    e = RepoEmpleados(engine)
+    crear_admin_inicial(engine, e, "Dueña", "clave-larga-1")
+    primero = e.por_usuario("dueña").contrasenia
+    assert verificar("clave-larga-1", primero)
+    crear_admin_inicial(engine, e, "Dueña", "otra-clave-2")  # reiniciar no pisa la contraseña
+    assert e.por_usuario("dueña").contrasenia == primero
+    crear_admin_inicial(engine, e, "corta", "123")  # contraseña débil: no crea nada
+    assert e.por_usuario("corta") is None

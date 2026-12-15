@@ -5,7 +5,10 @@ const BASE = '/api'
 async function request(path, options = {}) {
   const token = leerSesion()?.token
   const res = await fetch(BASE + path, {
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    headers: {
+      ...(!(options.body instanceof FormData) && { 'Content-Type': 'application/json' }),
+      ...(token && { Authorization: `Bearer ${token}` }),
+    },
     ...options,
   })
   // La sesión venció: regresa a la pantalla de entrada
@@ -25,6 +28,12 @@ export const api = {
     request('/productos', { method: 'POST', body: JSON.stringify(datos) }),
   actualizarProducto: (id, cambios) =>
     request(`/productos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+  subirFoto: (id, imagen) => {
+    const datos = new FormData()
+    datos.append('archivo', imagen, 'foto.jpg')
+    return request(`/productos/${id}/foto`, { method: 'POST', body: datos })
+  },
+  quitarFoto: (id) => request(`/productos/${id}/foto`, { method: 'DELETE' }),
   getPedidos: (limite = 20) => request(`/pedidos?limite=${limite}`),
   crearPedido: (items) =>
     request('/pedidos', { method: 'POST', body: JSON.stringify({ items }) }),
@@ -35,6 +44,8 @@ export const api = {
 }
 
 // Revisa si un cobro ya está pagado
+export const urlFoto = (foto) => `${BASE}/fotos/${foto}`
+
 export function estaPagado(cobro) {
   if (!cobro) return false
   if (cobro.pagado === true) return true

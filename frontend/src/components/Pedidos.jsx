@@ -35,8 +35,11 @@ export default function Pedidos({ pedidos, ahora, dictados, onVerQr, onCancelar 
               <span className={`chip es-${p.vista}`}>{ESTADOS[p.vista]}</span>
             </div>
             <ul className="pedido-items">
-              {p.resumen.split(', ').map((linea) => (
-                <li key={linea}>{linea}</li>
+              {(p.items ?? []).map((i) => (
+                <li key={`${i.nombre}-${i.notas}`}>
+                  {i.cantidad}× {i.nombre}
+                  {i.notas && <em className="nota-pedido">{i.notas}</em>}
+                </li>
               ))}
             </ul>
             {dictados[p.cobro_id] && <p className="pedido-dictado">“{dictados[p.cobro_id]}”</p>}

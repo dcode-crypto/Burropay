@@ -1,0 +1,12 @@
+Lo más fácil es subir las fotos desde la app: Mi menú > Subir foto.
+Esta carpeta es una alternativa: si un producto no tiene foto subida, se busca aquí.
+
+Pon aquí las fotos de tus productos en formato .jpg, .png o .webp (horizontales, de preferencia 800 x 600).
+El nombre del archivo es el del producto en minúsculas, sin acentos y con guiones:
+
+  orden-de-pastor.jpg   (si renombras el producto a "Taco al pastor": taco-al-pastor.jpg)
+  orden-de-suadero.jpg
+  refresco.jpg
+  agua-de-horchata.jpg
+
+Si una foto no existe, la app muestra un dibujo.

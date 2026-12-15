@@ -1,22 +1,21 @@
 import { formatoPesos } from '../formato'
+import Contador from './Contador'
+import FotoProducto from './FotoProducto'
 
 export default function ProductoCard({ producto, cantidad, onAgregar, onQuitar }) {
   return (
-    <li className="producto">
-      <div className="producto-avatar">{producto.nombre.charAt(0)}</div>
-      <div className="producto-info">
+    <li className={`producto ${cantidad > 0 ? 'elegido' : ''}`}>
+      <FotoProducto nombre={producto.nombre} foto={producto.foto} />
+      {cantidad > 0 && <span className="producto-marca" key={cantidad}>{cantidad}</span>}
+      <div className="producto-cuerpo">
         <h3>{producto.nombre}</h3>
-        <span className="producto-precio">{formatoPesos(producto.precio)}</span>
+        <p className="producto-precio">{formatoPesos(producto.precio)}</p>
+        {cantidad === 0 ? (
+          <button type="button" className="btn btn-verde" onClick={onAgregar}>Agregar</button>
+        ) : (
+          <Contador nombre={producto.nombre} cantidad={cantidad} onAgregar={onAgregar} onQuitar={onQuitar} />
+        )}
       </div>
-      {cantidad === 0 ? (
-        <button className="btn-agregar" onClick={onAgregar}>Agregar</button>
-      ) : (
-        <div className="contador">
-          <button onClick={onQuitar} aria-label="Quitar uno">−</button>
-          <span>{cantidad}</span>
-          <button onClick={onAgregar} disabled={cantidad >= 100} aria-label="Agregar uno">+</button>
-        </div>
-      )}
     </li>
   )
 }

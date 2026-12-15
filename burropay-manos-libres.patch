@@ -1,0 +1,755 @@
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index 0cfa4cb..2d0cf63 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -6,6 +6,7 @@ import Pedido from './pages/Pedido'
+ import Pago from './pages/Pago'
+ import Comprobante from './pages/Comprobante'
+ import Vendedor from './pages/Vendedor'
++import ManosLibres from './pages/ManosLibres'
+ 
+ const MAXIMO = 100 // el backend acepta hasta 100 piezas por producto
+ 
+@@ -13,8 +14,8 @@ export default function App() {
+   // carrito = { idProducto: cantidad }
+   const [carrito, setCarrito] = useState({})
+ 
+-  const agregar = (id) =>
+-    setCarrito((c) => ({ ...c, [id]: Math.min((c[id] || 0) + 1, MAXIMO) }))
++  const agregar = (id, cantidad = 1) =>
++    setCarrito((c) => ({ ...c, [id]: Math.min((c[id] || 0) + cantidad, MAXIMO) }))
+ 
+   const quitar = (id) =>
+     setCarrito((c) => {
+@@ -35,6 +36,7 @@ export default function App() {
+         <Route path="/pago/:cobroId" element={<Pago />} />
+         <Route path="/comprobante/:cobroId" element={<Comprobante />} />
+         <Route path="/vendedor" element={<Vendedor />} />
++        <Route path="/manos-libres" element={<ManosLibres />} />
+       </Routes>
+     </>
+   )
+diff --git a/frontend/src/api/api.js b/frontend/src/api/api.js
+index a20096e..6eb0623 100644
+--- a/frontend/src/api/api.js
++++ b/frontend/src/api/api.js
+@@ -18,7 +18,7 @@ export const api = {
+     request('/productos', { method: 'POST', body: JSON.stringify(datos) }),
+   actualizarProducto: (id, cambios) =>
+     request(`/productos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+-  getPedidos: () => request('/pedidos'),
++  getPedidos: (limite = 20) => request(`/pedidos?limite=${limite}`),
+   crearPedido: (items) =>
+     request('/pedidos', { method: 'POST', body: JSON.stringify({ items }) }),
+   getCobro: (id) => request(`/cobros/${id}`),
+diff --git a/frontend/src/components/PedidoPorVoz.jsx b/frontend/src/components/PedidoPorVoz.jsx
+new file mode 100644
+index 0000000..eec7121
+--- /dev/null
++++ b/frontend/src/components/PedidoPorVoz.jsx
+@@ -0,0 +1,84 @@
++import { useState } from 'react'
++import { formatoPesos } from '../formato'
++import { interpretar } from '../voz'
++import { callar, decir, useVoz } from '../useVoz'
++
++export default function PedidoPorVoz({ productos, onAgregar }) {
++  const [resultado, setResultado] = useState(null)
++  const { disponible, escuchando, frase, setFrase, error, setError, escuchar } = useVoz(procesar)
++
++  function procesar(texto) {
++    const r = interpretar(texto, productos)
++    setResultado(r)
++    if (r.items.length) {
++      const total = r.items.reduce((s, i) => s + i.cantidad * i.producto.precio, 0)
++      const lista = r.items.map((i) => `${i.cantidad} ${i.producto.nombre}`).join(', ')
++      callar()
++      decir(`Entendí ${lista}. Son ${total} pesos. ¿Lo agrego?`)
++    }
++  }
++
++  function tocarMicrofono() {
++    if (!escuchando) setResultado(null)
++    escuchar()
++  }
++
++  function enviar(e) {
++    e.preventDefault()
++    setError(null)
++    if (frase.trim()) procesar(frase)
++  }
++
++  function confirmar() {
++    resultado.items.forEach((i) => onAgregar(i.producto.id, i.cantidad))
++    callar()
++    setResultado(null)
++    setFrase('')
++  }
++
++  return (
++    <section className="tarjeta voz">
++      {disponible && (
++        <button type="button" className={`btn-voz ${escuchando ? 'activo' : ''}`} onClick={tocarMicrofono}>
++          {escuchando ? '● Escuchando… toca para terminar' : '🎤 Pedir por voz'}
++        </button>
++      )}
++
++      <form className="voz-texto" onSubmit={enviar}>
++        <input
++          value={frase}
++          onChange={(e) => setFrase(e.target.value)}
++          placeholder="Ej. dos de pastor y una horchata"
++          aria-label="Tu pedido"
++        />
++        <button type="submit" className="btn-agregar">Listo</button>
++      </form>
++
++      {error && <p className="estado error">{error}</p>}
++
++      <div aria-live="polite">
++        {resultado && resultado.items.length === 0 && (
++          <p className="estado">No encontré productos del menú. Intenta de nuevo.</p>
++        )}
++        {resultado && resultado.items.length > 0 && (
++          <>
++            <ul className="voz-lista">
++              {resultado.items.map((i) => (
++                <li key={i.producto.id}>
++                  <span>{i.cantidad} × {i.producto.nombre}</span>
++                  <strong>{formatoPesos(i.cantidad * i.producto.precio)}</strong>
++                </li>
++              ))}
++            </ul>
++            <button type="button" className="btn-principal centrado" onClick={confirmar}>
++              Agregar al pedido
++            </button>
++          </>
++        )}
++        {resultado && resultado.noEntendido.length > 0 && (
++          <p className="voz-aviso">No agregué: “{resultado.noEntendido.join('”, “')}”</p>
++        )}
++      </div>
++    </section>
++  )
++}
+diff --git a/frontend/src/index.css b/frontend/src/index.css
+index d2d7bb7..628a28e 100644
+--- a/frontend/src/index.css
++++ b/frontend/src/index.css
+@@ -107,4 +107,20 @@ input:focus { outline: 2px solid var(--verde); border-color: transparent; }
+ .chip { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; text-transform: capitalize; }
+ .chip-ok { background: var(--verde-claro); color: var(--verde); }
+ .chip-pendiente { background: #fff3d6; color: #9a6a00; }
+-.separador { border: none; border-top: 1px dashed var(--borde); margin: 28px 0; }
+\ No newline at end of file
++.separador { border: none; border-top: 1px dashed var(--borde); margin: 28px 0; }
++/* Pedido por voz */
++.voz { display: flex; flex-direction: column; gap: 12px; }
++.btn-voz { padding: 14px; border-radius: var(--radio); background: var(--verde-claro); color: var(--verde); font-weight: 700; }
++.btn-voz.activo { background: var(--guinda); color: var(--blanco); }
++.voz-texto { display: flex; gap: 8px; }
++.voz-texto input { flex: 1; min-width: 0; }
++.voz-lista { list-style: none; margin-bottom: 12px; }
++.voz-lista li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
++.voz .btn-principal { width: 100%; }
++.voz-aviso { margin-top: 8px; font-size: 0.9rem; color: var(--texto-suave); }
++.btn-voz.grande { width: 100%; padding: 40px 16px; font-size: 1.5rem; margin-top: 12px; }
++.voz-ayuda { margin: 8px 0 12px; text-align: center; font-size: 0.9rem; color: var(--texto-suave); }
++.voz-anuncio { margin: 16px 0; padding: 16px; border-radius: var(--radio); background: var(--verde-claro); font-size: 1.2rem; font-weight: 700; text-align: center; }
++.voz-pendientes { margin-top: 24px; }
++.voz-entrada { display: flex; margin-bottom: 20px; text-decoration: none; }
++.voz-texto + * { margin-top: 16px; }
+diff --git a/frontend/src/pages/Comprobante.jsx b/frontend/src/pages/Comprobante.jsx
+index 407c5b7..7aabd93 100644
+--- a/frontend/src/pages/Comprobante.jsx
++++ b/frontend/src/pages/Comprobante.jsx
+@@ -1,16 +1,55 @@
+ import { useEffect, useState } from 'react'
+ import { Link, useParams } from 'react-router-dom'
+-import { api } from '../api/api'
++import { api, estaPagado } from '../api/api'
+ import { formatoPesos } from '../formato'
+ 
+ export default function Comprobante() {
+   const { cobroId } = useParams()
+-  const [cobro, setCobro] = useState(null)
++  const [respuesta, setRespuesta] = useState(null) // { id, cobro } o { id, error }
++  const [intento, setIntento] = useState(0)
+   const [fecha] = useState(() => new Date())
+ 
+   useEffect(() => {
+-    api.getCobro(cobroId).then(setCobro).catch(() => {})
+-  }, [cobroId])
++    let activo = true
++    api.getCobro(cobroId)
++      .then((cobro) => activo && setRespuesta({ id: cobroId, cobro }))
++      .catch(() => activo && setRespuesta({ id: cobroId, error: true }))
++    return () => {
++      activo = false
++    }
++  }, [cobroId, intento])
++
++  const actual = respuesta?.id === cobroId ? respuesta : null
++  const cobro = actual?.cobro
++
++  if (!estaPagado(cobro)) {
++    return (
++      <main className="pagina">
++        <div className="comprobante">
++          {!actual && <h1>Verificando pago…</h1>}
++          {actual?.error && (
++            <>
++              <h1>No pudimos verificar el pago</h1>
++              <p className="sub">Esta pantalla no es un comprobante.</p>
++            </>
++          )}
++          {cobro && (
++            <>
++              <h1>Pago pendiente</h1>
++              <p className="sub">Todavía no recibimos este pago. No entregues el pedido.</p>
++              <Link to={`/pago/${cobroId}`} className="btn-secundario">Ver QR</Link>
++            </>
++          )}
++          {actual && (
++            <button type="button" className="btn-texto" onClick={() => { setRespuesta(null); setIntento((n) => n + 1) }}>
++              Volver a verificar
++            </button>
++          )}
++          <Link to="/" className="btn-texto">Volver al menú</Link>
++        </div>
++      </main>
++    )
++  }
+ 
+   return (
+     <main className="pagina">
+@@ -21,7 +60,7 @@ export default function Comprobante() {
+ 
+         <dl>
+           <div><dt>Folio</dt><dd>{cobroId}</dd></div>
+-          <div><dt>Monto</dt><dd>{cobro ? formatoPesos(Number(cobro.monto)) : '…'}</dd></div>
++          <div><dt>Monto</dt><dd>{formatoPesos(Number(cobro.monto))}</dd></div>
+           <div><dt>Fecha</dt><dd>{fecha.toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</dd></div>
+           <div><dt>Estado</dt><dd className="pagado">PAGADO</dd></div>
+         </dl>
+diff --git a/frontend/src/pages/ManosLibres.jsx b/frontend/src/pages/ManosLibres.jsx
+new file mode 100644
+index 0000000..77832e6
+--- /dev/null
++++ b/frontend/src/pages/ManosLibres.jsx
+@@ -0,0 +1,280 @@
++import { useEffect, useRef, useState } from 'react'
++import { Link } from 'react-router-dom'
++import { api, estaPagado } from '../api/api'
++import { formatoPesos } from '../formato'
++import { comando, interpretar } from '../voz'
++import { callar, decir, useVoz } from '../useVoz'
++
++const VIGENCIA = 15 * 60 * 1000 // el QR de Pey vence a los 15 minutos
++const MARGEN = 5 * 60 * 1000 // seguimos revisando un poco más, por si el aviso tarda
++const LIMITE = 100 // máximo de pedidos que entrega el backend
++
++// El backend manda la fecha en UTC
++const fechaDe = (p) => new Date(p.creado_en.endsWith('Z') ? p.creado_en : p.creado_en + 'Z')
++const edad = (p) => Date.now() - fechaDe(p).getTime()
++const pesosHablados = (n) => `${Number(n)} ${Number(n) === 1 ? 'peso' : 'pesos'}`
++
++export default function ManosLibres() {
++  const [productos, setProductos] = useState([])
++  const [pedido, setPedido] = useState(null) // lo que se entendió y falta cobrar
++  const [qr, setQr] = useState(null) // cobro que se está mostrando
++  const [pendientes, setPendientes] = useState([])
++  const [aviso, setAviso] = useState(null)
++  const [cobrando, setCobrando] = useState(false)
++  const [sinConexion, setSinConexion] = useState(false)
++  const ocupado = useRef(false) // evita cobrar dos veces lo mismo
++  const porAnunciar = useRef(new Map()) // cobro_id -> pedido que esperamos que se pague
++  const voz = useVoz(procesar)
++
++  useEffect(() => {
++    api.getProductos().then(setProductos).catch(() => setAviso('No pudimos cargar el menú.'))
++  }, [])
++
++  // Mantiene la pantalla encendida (si el navegador lo permite)
++  useEffect(() => {
++    let candado
++    let salio = false
++    async function pedir() {
++      try {
++        const nuevo = await navigator.wakeLock?.request('screen')
++        if (salio) nuevo?.release()
++        else candado = nuevo
++      } catch {
++        /* no es indispensable */
++      }
++    }
++    const alVolver = () => document.visibilityState === 'visible' && pedir()
++    pedir()
++    document.addEventListener('visibilitychange', alVolver)
++    return () => {
++      salio = true
++      candado?.release()
++      document.removeEventListener('visibilitychange', alVolver)
++    }
++  }, [])
++
++  // Revisa los cobros pendientes y anuncia los que se paguen
++  useEffect(() => {
++    let activo = true
++    let timer
++
++    function anunciar(p) {
++      porAnunciar.current.delete(p.cobro_id)
++      const texto = `Pagado, ${pesosHablados(p.total)}, pedido ${p.pedido_id}`
++      decir(texto)
++      navigator.vibrate?.(300)
++      setAviso(`✓ ${texto}`)
++      setQr((actual) => (actual?.cobro_id === p.cobro_id ? null : actual))
++    }
++
++    async function revisar() {
++      try {
++        const lista = await api.getPedidos(LIMITE)
++        const esperando = []
++        for (const p of lista) {
++          let pagado = p.estado === 'pagado'
++          if (!pagado && edad(p) < VIGENCIA + MARGEN) {
++            try {
++              pagado = estaPagado(await api.getCobro(p.cobro_id))
++            } catch {
++              /* lo intenta en la siguiente vuelta */
++            }
++            if (!activo) return
++            if (!pagado) {
++              porAnunciar.current.set(p.cobro_id, p)
++              esperando.push(p)
++            }
++          }
++          // Solo se anuncia si lo vimos pendiente en esta sesión
++          if (pagado && porAnunciar.current.has(p.cobro_id)) anunciar(p)
++        }
++        if (!activo) return
++        setPendientes(esperando)
++        setSinConexion(false)
++      } catch {
++        if (activo) setSinConexion(true)
++      }
++      if (activo) timer = setTimeout(revisar, 3000)
++    }
++
++    revisar()
++    return () => {
++      activo = false
++      clearTimeout(timer)
++    }
++  }, [])
++
++  async function cobrar(items) {
++    if (ocupado.current) return
++    ocupado.current = true
++    setCobrando(true)
++    setAviso(null)
++    try {
++      const r = await api.crearPedido(
++        items.map((i) => ({ producto_id: i.producto.id, cantidad: i.cantidad })),
++      )
++      const nuevo = { ...r, items }
++      porAnunciar.current.set(r.cobro_id, nuevo)
++      setQr(nuevo)
++      setPedido(null)
++      voz.setFrase('')
++      const lista = items.map((i) => `${i.cantidad} ${i.producto.nombre}`).join(', ')
++      decir(`${lista}. Son ${pesosHablados(r.total)}.`)
++    } catch {
++      setPedido({ items, noEntendido: [] })
++      setAviso('No pudimos generar el cobro, intenta de nuevo.')
++      decir('No pude generar el cobro')
++    } finally {
++      ocupado.current = false
++      setCobrando(false)
++    }
++  }
++
++  async function corte() {
++    try {
++      const lista = await api.getPedidos(LIMITE)
++      const hoy = new Date().toDateString()
++      const deHoy = lista.filter((p) => fechaDe(p).toDateString() === hoy)
++      const pagados = deHoy.filter((p) => p.estado === 'pagado')
++      const total = pagados.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100
++      // Si todos los que llegaron son de hoy, puede haber más que no vemos
++      const alMenos = lista.length === LIMITE && deHoy.length === LIMITE ? 'al menos ' : ''
++      const texto = `Hoy llevas ${alMenos}${pesosHablados(total)} en ${pagados.length} ${
++        pagados.length === 1 ? 'pedido pagado' : 'pedidos pagados'
++      }`
++      setAviso(texto)
++      decir(texto)
++    } catch {
++      setAviso('No pude consultar las ventas.')
++      decir('No pude consultar las ventas')
++    }
++  }
++
++  function procesar(dicho) {
++    const orden = comando(dicho)
++    setAviso(null)
++    if (orden.tipo === 'corte') return corte()
++
++    const r = interpretar(orden.resto, productos)
++
++    // "cóbrale" solo, después de haber dictado el pedido
++    if (orden.cobrar && !r.items.length && !r.noEntendido.length && pedido?.items.length) {
++      return cobrar(pedido.items)
++    }
++
++    setQr(null)
++    if (!r.items.length) {
++      setPedido(null)
++      setAviso('No encontré productos del menú.')
++      return decir('No entendí el pedido')
++    }
++    // Con algo sin entender no se cobra solo: hay que confirmar
++    if (orden.cobrar && !r.noEntendido.length) return cobrar(r.items)
++
++    setPedido(r)
++    decir(r.noEntendido.length ? 'Revisa el pedido antes de cobrar' : 'Di cóbrale, o toca cobrar')
++  }
++
++  function enviar(e) {
++    e.preventDefault()
++    if (voz.frase.trim()) procesar(voz.frase)
++  }
++
++  async function simular() {
++    try {
++      await api.simularPago(qr.cobro_id)
++    } catch {
++      setAviso('La simulación solo funciona en modo falso.')
++    }
++  }
++
++  const total = pedido?.items.reduce((s, i) => s + i.cantidad * i.producto.precio, 0)
++
++  return (
++    <main className="pagina">
++      <Link to="/vendedor" className="volver">← Panel del vendedor</Link>
++      <h1 className="titulo">Manos libres</h1>
++
++      {voz.disponible && (
++        <button
++          type="button"
++          className={`btn-voz grande ${voz.escuchando ? 'activo' : ''}`}
++          onClick={voz.escuchar}
++          disabled={cobrando || productos.length === 0}
++        >
++          {voz.escuchando ? '● Escuchando…' : '🎤 Toca y habla'}
++        </button>
++      )}
++      <p className="voz-ayuda">“Dos de pastor y una horchata, cóbrale” · “¿Cuánto llevo hoy?”</p>
++
++      <form className="voz-texto" onSubmit={enviar}>
++        <input value={voz.frase} onChange={(e) => voz.setFrase(e.target.value)} placeholder="O escríbelo" aria-label="Orden" />
++        <button type="submit" className="btn-agregar" disabled={cobrando || productos.length === 0}>Listo</button>
++      </form>
++
++      {voz.error && <p className="estado error">{voz.error}</p>}
++      {sinConexion && <p className="estado error">Sin conexión: no se pueden confirmar pagos.</p>}
++      <div aria-live="assertive">{aviso && <p className="voz-anuncio">{aviso}</p>}</div>
++      {cobrando && <p className="estado">Generando cobro…</p>}
++
++      {pedido && (
++        <section className="tarjeta">
++          <ul className="voz-lista">
++            {pedido.items.map((i) => (
++              <li key={i.producto.id}>
++                <span>{i.cantidad} × {i.producto.nombre}</span>
++                <strong>{formatoPesos(i.cantidad * i.producto.precio)}</strong>
++              </li>
++            ))}
++          </ul>
++          {pedido.noEntendido.length > 0 && (
++            <p className="voz-aviso">No agregué: “{pedido.noEntendido.join('”, “')}”</p>
++          )}
++          <button type="button" className="btn-principal centrado" onClick={() => cobrar(pedido.items)} disabled={cobrando}>
++            Cobrar {formatoPesos(total)}
++          </button>
++          <button type="button" className="btn-texto" onClick={() => { setPedido(null); callar() }}>Borrar</button>
++        </section>
++      )}
++
++      {qr && (
++        <section className="tarjeta-pago">
++          <p className="etiqueta">Pedido #{qr.pedido_id}</p>
++          <p className="monto">{formatoPesos(Number(qr.total))}</p>
++          <img className="qr" src={api.qrUrl(qr.cobro_id)} alt="Código QR CoDi para pagar" />
++          <p className="etiqueta">
++            {qr.resumen ?? qr.items.map((i) => `${i.cantidad}× ${i.producto.nombre}`).join(', ')}
++          </p>
++          <button type="button" className="btn-texto" onClick={() => setQr(null)}>Ocultar QR</button>
++          {import.meta.env.DEV && (
++            <button type="button" className="btn-dev" onClick={simular}>Simular pago (solo pruebas)</button>
++          )}
++        </section>
++      )}
++
++      {pendientes.length > 0 && (
++        <section>
++          <h2 className="subtitulo voz-pendientes">Por pagar ({pendientes.length})</h2>
++          <ul className="lista-pedidos">
++            {pendientes.map((p) => (
++              <li key={p.pedido_id} className="pedido">
++                <div className="pedido-top">
++                  <strong>Pedido #{p.pedido_id} · {formatoPesos(p.total)}</strong>
++                  {edad(p) < VIGENCIA ? (
++                    <button type="button" className="btn-secundario chico" onClick={() => {
++                      setPedido(null)
++                      setQr({ ...p, items: [] })
++                    }}>Ver QR</button>
++                  ) : (
++                    <span className="chip chip-pendiente">QR vencido</span>
++                  )}
++                </div>
++                <p className="pedido-resumen">{p.resumen}</p>
++              </li>
++            ))}
++          </ul>
++        </section>
++      )}
++    </main>
++  )
++}
+diff --git a/frontend/src/pages/Menu.jsx b/frontend/src/pages/Menu.jsx
+index d489921..8620a79 100644
+--- a/frontend/src/pages/Menu.jsx
++++ b/frontend/src/pages/Menu.jsx
+@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
+ import { api } from '../api/api'
+ import { formatoPesos } from '../formato'
+ import ProductoCard from '../components/ProductoCard'
++import PedidoPorVoz from '../components/PedidoPorVoz'
+ 
+ export default function Menu({ carrito, agregar, quitar }) {
+   const [productos, setProductos] = useState([])
+@@ -30,6 +31,8 @@ export default function Menu({ carrito, agregar, quitar }) {
+       {cargando && <p className="estado">Cargando menú…</p>}
+       {error && <p className="estado error">No pudimos cargar el menú. {error}</p>}
+ 
++      {productos.length > 0 && <PedidoPorVoz productos={productos} onAgregar={agregar} />}
++
+       <ul className="lista-productos">
+         {productos.map((p) => (
+           <ProductoCard
+diff --git a/frontend/src/pages/Vendedor.jsx b/frontend/src/pages/Vendedor.jsx
+index 6cefce2..56ce64c 100644
+--- a/frontend/src/pages/Vendedor.jsx
++++ b/frontend/src/pages/Vendedor.jsx
+@@ -1,4 +1,5 @@
+ import { useEffect, useState } from 'react'
++import { Link } from 'react-router-dom'
+ import { api } from '../api/api'
+ import { formatoPesos } from '../formato'
+ import ListaPedidos from '../components/ListaPedidos'
+@@ -92,6 +93,8 @@ export default function Vendedor() {
+         <p>Administra los productos de tu menú.</p>
+       </section>
+ 
++      <Link to="/manos-libres" className="btn-principal centrado voz-entrada">🎤 Cobrar manos libres</Link>
++
+       <form className="tarjeta form-nuevo" onSubmit={crear}>
+         <h2>Agregar producto</h2>
+         <label>
+diff --git a/frontend/src/useVoz.js b/frontend/src/useVoz.js
+new file mode 100644
+index 0000000..e2cafe4
+--- /dev/null
++++ b/frontend/src/useVoz.js
+@@ -0,0 +1,58 @@
++import { useEffect, useRef, useState } from 'react'
++
++const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition
++
++const ERRORES = {
++  'not-allowed': 'Activa el permiso del micrófono o escribe.',
++  'no-speech': 'No te escuché, inténtalo otra vez.',
++  network: 'El reconocimiento de voz necesita internet.',
++}
++
++export function decir(texto) {
++  if (!window.speechSynthesis) return
++  const voz = new SpeechSynthesisUtterance(texto)
++  voz.lang = 'es-MX'
++  window.speechSynthesis.speak(voz) // se forman en fila: no se pisan los avisos
++}
++
++export function callar() {
++  window.speechSynthesis?.cancel()
++}
++
++// Escucha una frase y la entrega a alTerminar
++export function useVoz(alTerminar) {
++  const [escuchando, setEscuchando] = useState(false)
++  const [frase, setFrase] = useState('')
++  const [error, setError] = useState(null)
++  const microfono = useRef(null)
++
++  // Apaga el micrófono si se cambia de pantalla
++  useEffect(() => () => microfono.current?.abort(), [])
++
++  function escuchar() {
++    if (escuchando) return microfono.current?.stop()
++
++    callar() // para que el micrófono no escuche al propio celular
++    setError(null)
++    setFrase('')
++
++    const rec = new Reconocimiento()
++    rec.lang = 'es-MX'
++    rec.interimResults = true
++    let dicho = ''
++    rec.onresult = (e) => {
++      dicho = Array.from(e.results).map((r) => r[0].transcript).join('')
++      setFrase(dicho)
++    }
++    rec.onerror = (e) => setError(ERRORES[e.error] ?? 'No pude usar el micrófono.')
++    rec.onend = () => {
++      setEscuchando(false)
++      if (dicho) alTerminar(dicho)
++    }
++    microfono.current = rec
++    rec.start()
++    setEscuchando(true)
++  }
++
++  return { disponible: Boolean(Reconocimiento), escuchando, frase, setFrase, error, setError, escuchar }
++}
+diff --git a/frontend/src/voz.js b/frontend/src/voz.js
+new file mode 100644
+index 0000000..448dea4
+--- /dev/null
++++ b/frontend/src/voz.js
+@@ -0,0 +1,125 @@
++// Convierte una frase ("dos de pastor y una horchata") en productos del menú.
++// No usa IA ni servicios externos: compara las palabras con los nombres del menú.
++
++const NUMEROS = {
++  un: 1, una: 1, uno: 1, otro: 1, otra: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5,
++  seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13,
++  catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18,
++  diecinueve: 19, veinte: 20,
++}
++
++// Palabras que por sí solas no identifican un producto
++const GENERICAS = new Set(['orden', 'de', 'del', 'la', 'el', 'con', 'agua', 'taco'])
++
++// Palabras de relleno: si sobran no avisamos
++const RELLENO = new Set([
++  ...GENERICAS, 'quiero', 'quisiera', 'dame', 'deme', 'da', 'me', 'por', 'favor',
++  'porfa', 'porfavor', 'ponme', 'pon', 'agrega', 'agregame', 'los', 'las', 'unos',
++  'unas', 'para', 'hola', 'buena', 'bueno', 'tarde', 'dia', 'noche', 'gracias',
++  'voy', 'a', 'querer', 'regalas', 'regala', 'pedir', 'llevar', 'aqui',
++])
++
++function singular(p) {
++  if (p === 'tres' || p === 'seis' || p === 'mas') return p
++  if (p === 'ordenes') return 'orden'
++  if (p.length > 4 && /[lrnd]es$/.test(p)) return p.slice(0, -2) // suadores, al pastores
++  if (p.length > 3 && p.endsWith('s')) return p.slice(0, -1)
++  return p
++}
++
++function limpiar(texto) {
++  return texto
++    .toLowerCase()
++    .normalize('NFD')
++    .replace(/[̀-ͯ]/g, '') // quita acentos
++    .replace(/\bun par\b/g, 'dos')
++    .replace(/[,.;]/g, ' y ')
++    .replace(/[^a-z0-9 ]/g, ' ')
++    .split(/\s+/)
++    .filter(Boolean)
++    .map(singular)
++}
++
++const esNumero = (p) => p in NUMEROS || /^\d+$/.test(p)
++
++// Parte la frase en trozos: uno por cada "y", "más" o cantidad nueva
++function trocear(palabras) {
++  const trozos = [[]]
++  for (const p of palabras) {
++    const actual = trozos[trozos.length - 1]
++    if (p === 'y' || p === 'mas' || p === 'tambien') trozos.push([])
++    else if (esNumero(p) && actual.some((x) => !RELLENO.has(x))) trozos.push([p])
++    else actual.push(p)
++  }
++  return trozos.filter((t) => t.length)
++}
++
++export function interpretar(frase, productos) {
++  const menu = productos.map((p) => ({ producto: p, palabras: limpiar(p.nombre) }))
++  const cantidades = new Map()
++  const noEntendido = []
++
++  for (let trozo of trocear(limpiar(frase))) {
++    const texto = trozo.join(' ')
++
++    // Negaciones: no adivinamos, lo avisamos
++    if (trozo.some((p) => p === 'no' || p === 'quita' || p === 'quitar')) {
++      noEntendido.push(texto)
++      continue
++    }
++    // "sin cebolla": el backend no guarda notas, se avisa aparte
++    const sin = trozo.indexOf('sin')
++    if (sin >= 0) {
++      noEntendido.push(trozo.slice(sin).join(' '))
++      trozo = trozo.slice(0, sin)
++    }
++
++    const candidatos = menu
++      .map(({ producto, palabras }) => {
++        const distintivas = palabras.filter((p) => !GENERICAS.has(p))
++        const claves = distintivas.length ? distintivas : palabras
++        return {
++          producto,
++          clave: claves.filter((p) => trozo.includes(p)).length,
++          total: palabras.filter((p) => trozo.includes(p)).length,
++          sobran: palabras.filter((p) => !trozo.includes(p)).length,
++        }
++      })
++      .filter((c) => c.clave > 0)
++      .sort((a, b) => b.clave - a.clave || b.total - a.total || a.sobran - b.sobran)
++
++    const [mejor, segundo] = candidatos
++    const empate =
++      segundo &&
++      mejor.clave === segundo.clave &&
++      mejor.total === segundo.total &&
++      mejor.sobran === segundo.sobran
++
++    if (!mejor || empate) {
++      if (trozo.some((p) => !RELLENO.has(p) && !esNumero(p))) noEntendido.push(texto)
++      continue
++    }
++
++    const numero = trozo.find(esNumero)
++    const cantidad = numero ? (NUMEROS[numero] ?? Number(numero)) : 1
++    const id = mejor.producto.id
++    cantidades.set(id, Math.min((cantidades.get(id) || 0) + cantidad, 100))
++  }
++
++  const items = productos
++    .filter((p) => cantidades.get(p.id) > 0)
++    .map((producto) => ({ producto, cantidad: cantidades.get(producto.id) }))
++
++  return { items, noEntendido }
++}
++
++// Órdenes del comerciante: "... cóbrale" y "¿cuánto llevo hoy?"
++export function comando(frase) {
++  const texto = frase.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
++  if (/\bcuanto (llevo|vendi|he vendido|va|se ha vendido)\b|\bcorte\b/.test(texto)) {
++    return { tipo: 'corte' }
++  }
++  const cobro = /\b(y )?(cobrale|cobrar|cobra|cobralo)\b/g
++  const cobrar = cobro.test(texto) && !/\bno (le )?cobr/.test(texto)
++  return { tipo: 'pedido', cobrar, resto: texto.replace(cobro, ' ').trim() }
++}

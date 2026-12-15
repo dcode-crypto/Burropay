@@ -1,0 +1,9 @@
+Pon aquí las fotos de tus productos en formato .jpg (horizontales, de preferencia 800 x 600).
+El nombre del archivo es el del producto en minúsculas, sin acentos y con guiones:
+
+  orden-de-pastor.jpg
+  orden-de-suadero.jpg
+  refresco.jpg
+  agua-de-horchata.jpg
+
+Si una foto no existe, la app muestra un dibujo.

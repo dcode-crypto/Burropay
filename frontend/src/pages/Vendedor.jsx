@@ -1,120 +1,230 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api/api'
 import { formatoPesos } from '../formato'
-import ListaPedidos from '../components/ListaPedidos'
+import { estadoDe, fechaDe, guardarDictado, leerDictados } from '../pedidos'
+import { comando, interpretar } from '../voz'
+import { callar, decir, useVoz } from '../useVoz'
+import { LIMITE, useCobros } from '../hooks/useCobros'
+import Asistente from '../components/Asistente'
+import CobroQr from '../components/CobroQr'
+import MenuAdmin from '../components/MenuAdmin'
+import Pedidos from '../components/Pedidos'
+import { Toasts } from '../components/Toasts'
+import { useToasts } from '../hooks/useToasts'
 
-function FilaProducto({ producto, onGuardado }) {
-  const [editando, setEditando] = useState(false)
-  const [nombre, setNombre] = useState(producto.nombre)
-  const [precio, setPrecio] = useState(String(producto.precio))
-  const [error, setError] = useState(null)
+const pesosHablados = (n) => `${Number(n)} ${Number(n) === 1 ? 'peso' : 'pesos'}`
 
-  function cancelar() {
-    setEditando(false)
-    setNombre(producto.nombre)
-    setPrecio(String(producto.precio))
-    setError(null)
-  }
+// Ventas pagadas de hoy
+function ventasDeHoy(pedidos) {
+  const hoy = new Date().toDateString()
+  const deHoy = pedidos.filter((p) => fechaDe(p).toDateString() === hoy)
+  const pagados = deHoy.filter((p) => p.estado === 'pagado')
+  const total = pagados.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100
+  // Si todos los que llegaron son de hoy, puede haber más que no vemos
+  return { total, cuantos: pagados.length, incompleto: deHoy.length === LIMITE }
+}
 
-  async function guardar(e) {
-    e.preventDefault()
-    setError(null)
-    try {
-      await api.actualizarProducto(producto.id, { nombre: nombre.trim(), precio: Number(precio) })
-      setEditando(false)
-      onGuardado()
-    } catch {
-      setError('No se pudo guardar. Revisa el nombre y el precio.')
+// Mantiene la pantalla encendida mientras se cobra (si el navegador lo permite)
+function usePantallaEncendida() {
+  useEffect(() => {
+    let candado
+    let salio = false
+    async function pedir() {
+      try {
+        const nuevo = await navigator.wakeLock?.request('screen')
+        if (salio) nuevo?.release()
+        else candado = nuevo
+      } catch {
+        /* no es indispensable */
+      }
     }
-  }
-
-  if (!editando) {
-    return (
-      <li className="producto">
-        <div className="producto-avatar">{producto.nombre.charAt(0)}</div>
-        <div className="producto-info">
-          <h3>{producto.nombre}</h3>
-          <span className="producto-precio">{formatoPesos(producto.precio)}</span>
-        </div>
-        <button className="btn-secundario chico" onClick={() => setEditando(true)}>Editar</button>
-      </li>
-    )
-  }
-
-  return (
-    <li className="producto">
-      <form className="form-producto" onSubmit={guardar}>
-        <input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={40} required aria-label="Nombre" />
-        <input type="number" value={precio} onChange={(e) => setPrecio(e.target.value)} min="0.01" max="10000" step="0.01" required aria-label="Precio" />
-        {error && <p className="estado error">{error}</p>}
-        <div className="form-acciones">
-          <button type="button" className="btn-texto" onClick={cancelar}>Cancelar</button>
-          <button type="submit" className="btn-agregar">Guardar</button>
-        </div>
-      </form>
-    </li>
-  )
+    const alVolver = () => document.visibilityState === 'visible' && pedir()
+    pedir()
+    document.addEventListener('visibilitychange', alVolver)
+    return () => {
+      salio = true
+      candado?.release()
+      document.removeEventListener('visibilitychange', alVolver)
+    }
+  }, [])
 }
 
 export default function Vendedor() {
+  const [pestana, setPestana] = useState('cobrar')
   const [productos, setProductos] = useState([])
   const [version, setVersion] = useState(0)
-  const [nombre, setNombre] = useState('')
-  const [precio, setPrecio] = useState('')
-  const [mensaje, setMensaje] = useState(null)
-  const [error, setError] = useState(null)
+  const [borrador, setBorrador] = useState(null) // lo entendido que falta cobrar
+  const [qr, setQr] = useState(null)
+  const [cobrando, setCobrando] = useState(false)
+  const [dictados, setDictados] = useState(leerDictados)
+  const ocupado = useRef(false) // evita cobrar dos veces lo mismo
+  const { toasts, notificar } = useToasts()
+  const voz = useVoz(procesar)
+  usePantallaEncendida()
+
+  const { pedidos, ahora, sinConexion, recargar, vigilar } = useCobros((p) => {
+    const texto = `Pagado, ${pesosHablados(p.total)}, pedido ${p.pedido_id}`
+    decir(texto)
+    navigator.vibrate?.(300)
+    notificar(`✓ ${texto}`)
+  })
 
   useEffect(() => {
-    api.getProductos().then(setProductos).catch((e) => setError(e.message))
-  }, [version])
+    api.getProductos().then(setProductos).catch(() => notificar('No pudimos cargar el menú', 'error'))
+  }, [version, notificar])
 
-  const recargar = () => setVersion((v) => v + 1)
-
-  async function crear(e) {
-    e.preventDefault()
-    setError(null)
-    setMensaje(null)
+  async function cobrar(items, texto) {
+    if (ocupado.current) return
+    ocupado.current = true
+    setCobrando(true)
     try {
-      await api.crearProducto({ nombre: nombre.trim(), precio: Number(precio) })
-      setMensaje(`“${nombre.trim()}” se agregó al menú.`)
-      setNombre('')
-      setPrecio('')
+      const r = await api.crearPedido(items.map((i) => ({ producto_id: i.producto.id, cantidad: i.cantidad })))
+      const resumen = items.map((i) => `${i.cantidad}× ${i.producto.nombre}`).join(', ')
+      vigilar(r.cobro_id)
+      guardarDictado(r.cobro_id, texto)
+      setDictados(leerDictados())
+      setQr({ ...r, resumen, creado: Date.now() })
+      setBorrador(null)
+      voz.setFrase('')
+      decir(`${items.map((i) => `${i.cantidad} ${i.producto.nombre}`).join(', ')}. Son ${pesosHablados(r.total)}.`)
       recargar()
     } catch {
-      setError('No se pudo agregar. El nombre es obligatorio y el precio debe ser mayor a 0.')
+      setBorrador({ items, noEntendido: [], texto })
+      notificar('No pudimos generar el cobro, intenta de nuevo', 'error')
+      decir('No pude generar el cobro')
+    } finally {
+      ocupado.current = false
+      setCobrando(false)
     }
   }
 
+  async function corte() {
+    try {
+      const { total, cuantos, incompleto } = ventasDeHoy(await api.getPedidos(LIMITE))
+      const texto = `Hoy llevas ${incompleto ? 'al menos ' : ''}${pesosHablados(total)} en ${cuantos} ${
+        cuantos === 1 ? 'pedido pagado' : 'pedidos pagados'
+      }`
+      notificar(texto)
+      decir(texto)
+    } catch {
+      notificar('No pude consultar las ventas', 'error')
+      decir('No pude consultar las ventas')
+    }
+  }
+
+  function procesar(dicho) {
+    const orden = comando(dicho)
+    if (orden.tipo === 'corte') return corte()
+
+    const r = interpretar(orden.resto, productos)
+    // "cóbrale" solo, después de haber dictado el pedido
+    if (orden.cobrar && !r.items.length && !r.noEntendido.length && borrador?.items.length) {
+      return cobrar(borrador.items, borrador.texto)
+    }
+
+    setQr(null)
+    if (!r.items.length) {
+      setBorrador(null)
+      notificar('No encontré productos del menú', 'error')
+      return decir('No entendí el pedido')
+    }
+    // Con algo sin entender no se cobra solo: hay que confirmar
+    if (orden.cobrar && !r.noEntendido.length) return cobrar(r.items, dicho)
+
+    setBorrador({ ...r, texto: dicho })
+    decir(r.noEntendido.length ? 'Revisa el pedido antes de cobrar' : 'Di cóbrale, o toca cobrar')
+  }
+
+  async function cancelar(p) {
+    if (!window.confirm(`¿Cancelar el pedido #${p.pedido_id}?`)) return
+    try {
+      await api.cancelarPedido(p.pedido_id)
+      notificar(`Pedido #${p.pedido_id} cancelado`)
+    } catch {
+      notificar(`No se canceló el pedido #${p.pedido_id}. Puede que ya esté pagado.`, 'error')
+    }
+    recargar()
+  }
+
+  const cerrarQr = useCallback(() => setQr(null), [])
+
+  const lista = pedidos ?? []
+  const hoy = ventasDeHoy(lista)
+  const esperando = lista.filter((p) => estadoDe(p, ahora) === 'esperando')
+  const porCobrar = esperando.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100
+  const pagadoQr = qr && lista.some((p) => p.cobro_id === qr.cobro_id && p.estado === 'pagado')
+  const totalBorrador = borrador?.items.reduce((s, i) => s + i.cantidad * i.producto.precio, 0)
+
   return (
-    <main className="pagina">
-      <section className="hero">
+    <main className="pagina panel">
+      <div className="panel-titulo">
         <h1>Panel del vendedor</h1>
-        <p>Administra los productos de tu menú.</p>
-      </section>
+        <div className="pestanas">
+          {[['cobrar', 'Cobrar'], ['menu', 'Mi menú']].map(([valor, texto]) => (
+            <button key={valor} type="button" className={pestana === valor ? 'activo' : ''} aria-pressed={pestana === valor} onClick={() => setPestana(valor)}>
+              {texto}
+            </button>
+          ))}
+        </div>
+      </div>
 
-      <form className="tarjeta form-nuevo" onSubmit={crear}>
-        <h2>Agregar producto</h2>
-        <label>
-          Nombre
-          <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Orden de bistec" maxLength={40} required />
-        </label>
-        <label>
-          Precio (MXN)
-          <input type="number" value={precio} onChange={(e) => setPrecio(e.target.value)} placeholder="Ej. 45" min="0.01" max="10000" step="0.01" required />
-        </label>
-        <button type="submit" className="btn-principal centrado">Agregar al menú</button>
-        {mensaje && <p className="aviso-ok">{mensaje}</p>}
-        {error && <p className="estado error">{error}</p>}
-      </form>
+      {sinConexion && <p className="banda-error" role="alert">Sin conexión: no se pueden confirmar pagos.</p>}
 
-      <h2 className="subtitulo">Mis productos ({productos.length})</h2>
-      <ul className="lista-productos">
-        {productos.map((p) => (
-          <FilaProducto key={p.id} producto={p} onGuardado={recargar} />
-        ))}
-      </ul>
-      <hr className="separador" />
-      <ListaPedidos />
+      {pestana === 'menu' ? (
+        <MenuAdmin productos={productos} onCambio={(texto) => { notificar(texto); setVersion((v) => v + 1) }} />
+      ) : (
+        <>
+          <dl className="indicadores">
+            <div className="ventas">
+              <dt>Vendido hoy</dt>
+              <dd>{pedidos ? formatoPesos(hoy.total) : '…'}{hoy.incompleto && '+'}</dd>
+            </div>
+            <div>
+              <dt>Pedidos cobrados hoy</dt>
+              <dd>{pedidos ? hoy.cuantos : '…'}</dd>
+            </div>
+            <div>
+              <dt>Esperando pago</dt>
+              <dd>{pedidos ? esperando.length : '…'} <small>{esperando.length > 0 && formatoPesos(porCobrar)}</small></dd>
+            </div>
+          </dl>
+
+          <div className="panel-columnas">
+            <div>
+              <Asistente
+                voz={voz}
+                titulo="Cobra hablando"
+                ayuda="Di el pedido y termina con “cóbrale”."
+                ejemplos={productos.length ? ['¿Cuánto llevo hoy?'] : []}
+                ocupado={cobrando || productos.length === 0}
+                onTexto={procesar}
+              >
+                {borrador && (
+                  <div className="entendido">
+                    <ul>
+                      {borrador.items.map((i) => (
+                        <li key={i.producto.id}>
+                          <span>{i.cantidad} × {i.producto.nombre}</span>
+                          <strong>{formatoPesos(i.cantidad * i.producto.precio)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                    {borrador.noEntendido.length > 0 && <p className="aviso">No agregué: “{borrador.noEntendido.join('”, “')}”</p>}
+                    <button type="button" className="btn btn-verde grande" disabled={cobrando} onClick={() => cobrar(borrador.items, borrador.texto)}>
+                      Cobrar {formatoPesos(totalBorrador)}
+                    </button>
+                    <button type="button" className="btn btn-suave" onClick={() => { setBorrador(null); callar() }}>Borrar</button>
+                  </div>
+                )}
+              </Asistente>
+            </div>
+            <Pedidos pedidos={pedidos} ahora={ahora} dictados={dictados} onVerQr={setQr} onCancelar={cancelar} />
+          </div>
+        </>
+      )}
+
+      {qr && <CobroQr pedido={qr} pagado={pagadoQr} onCerrar={cerrarQr} />}
+      <Toasts toasts={toasts} />
     </main>
   )
 }

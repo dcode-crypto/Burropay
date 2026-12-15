@@ -53,7 +53,11 @@ export default function Pago() {
         <p className="etiqueta">Total a pagar</p>
         <p className="monto">{monto != null ? formatoPesos(Number(monto)) : '…'}</p>
 
-        <img className="qr" src={api.qrUrl(cobroId)} alt="Código QR CoDi para pagar" />
+        {cobro?.estado === 'cancelado' ? (
+          <p className="vacio error">Este pedido se canceló. No pagues este QR.</p>
+        ) : (
+          <img className="qr" src={api.qrUrl(cobroId)} alt="Código QR CoDi para pagar" />
+        )}
 
         <ol className="instrucciones">
           <li>Abre la app de tu banco.</li>
@@ -61,7 +65,7 @@ export default function Pago() {
           <li>Autoriza el pago.</li>
         </ol>
 
-        <p className="esperando"><span className="punto" /> Esperando tu pago…</p>
+        {cobro?.estado !== 'cancelado' && <p className="esperando"><span className="punto" /> Esperando tu pago…</p>}
       </div>
 
       {import.meta.env.DEV && !modoReal && (

@@ -7,10 +7,10 @@ export default function Header() {
   return (
     <header className="header">
       <Link to="/" className="marca">
-        <img src="/logo.png" alt="" width="36" height="36" />
+        <img src="/logo.png" alt="" width="42" height="42" />
         <span>Burro<strong>Pay</strong></span>
       </Link>
-      <Link to={enPanel ? '/' : '/vendedor'} className="nav-link">
+      <Link to={enPanel ? '/' : '/vendedor'} className="btn btn-contorno">
         {enPanel ? 'Ver menú' : 'Soy vendedor'}
       </Link>
     </header>

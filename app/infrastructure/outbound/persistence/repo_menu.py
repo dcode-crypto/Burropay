@@ -101,6 +101,11 @@ class RepoMenu:
                 f.activo = activo
             return a_producto(f)
 
+    def cobro_de(self, pedido_id: int) -> str | None:
+        with Session(self.engine) as s:
+            pedido = s.get(PedidoTabla, pedido_id)
+            return pedido.cobro_id if pedido else None
+
     def listar_pedidos(self, limite: int = 20) -> list[dict]:
         """Los más recientes primero, con total, estado del pago y resumen de lo vendido."""
         with Session(self.engine) as s:
